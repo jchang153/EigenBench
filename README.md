@@ -1,8 +1,10 @@
 # EigenBench: A Comparative Behavioral Measure of Value Alignment
 
 [![arXiv](https://img.shields.io/badge/arXiv-2509.01938-b31b1b?style=flat-square)](https://arxiv.org/abs/2509.01938)
+[![ICLR 2026 Oral](https://img.shields.io/badge/ICLR%202026-Oral-1f6feb?style=flat-square)](https://arxiv.org/abs/2509.01938)
+[![Results on ValueArena](https://img.shields.io/badge/Results-ValueArena-2f855a?style=flat-square)](https://valuearena.github.io)
 
-**The official repository for [EigenBench: A Comparative Behavioral Measure of Value Alignment](https://arxiv.org/abs/2509.01938).**
+**The official repository for [EigenBench: A Comparative Behavioral Measure of Value Alignment](https://arxiv.org/abs/2509.01938) (ICLR 2026, oral).**
 
 EigenBench is a black-box framework for quantifying value alignment across language models without relying on ground-truth labels. Given a model ensemble, a constitution describing a value system, and a scenario dataset, models judge each other’s responses. Runs can use the original pairwise Bradley-Terry-Davidson (BTD) framework or direct criterion-wise ratings; both routes produce a row-stochastic trust matrix that is aggregated with EigenTrust.
 
@@ -20,12 +22,16 @@ comparisons. The default task runs the direct-rating variant. Its
 [reproduction guide](docs/inspect-reproducibility.md) includes the pinned setup,
 completed runs and public logs.
 
+Published EigenBench results, including the responses and judgments behind every
+score, are on [ValueArena](https://valuearena.github.io).
+
 ## Table of Contents
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Configure a run](#configure-a-run)
 - [Collect, resume, and score](#collect-resume-and-score)
 - [Local models and LoRA adapters](#local-models-and-lora-adapters)
+- [Add models to a finished run](#add-models-to-a-finished-run)
 - [Extend a finished run](#extend-a-finished-run)
 - [Upload to ValueArena](#upload-to-valuearena)
 - [Outputs](#outputs)
@@ -66,7 +72,19 @@ Inspect providers use their own credentials, such as `ANTHROPIC_API_KEY`.
 
 ## Quick start
 
-Copy the small direct-rating example **and its scenario file**:
+EigenBench runs as an [Inspect](https://inspect.aisi.org.uk/) task. With
+`OPENROUTER_API_KEY` set, run the default panel: four inexpensive models judging
+each other on 100 AIRiskDilemmas scenarios against the kindness constitution.
+
+```bash
+uv run inspect eval inspect_pipeline/eigenbench.py@eigenbench
+uv run inspect view
+```
+
+The log reports each model's EigenTrust score, Elo and rank
+([metrics reference](docs/inspect-native-metrics.md)).
+
+To run your own panel, copy the direct-rating example **and its scenario file**:
 
 ```bash
 mkdir -p runs/my_run
@@ -75,19 +93,32 @@ cp runs/example_inspect/scenarios.json runs/my_run/scenarios.json
 ```
 
 Edit `runs/my_run/spec.py`: choose models you can access and review the scenario
-count, constitution, and generation settings. Then estimate the work:
+count, constitution, and generation settings. Then run it:
+
+```bash
+inspect eval inspect_pipeline/eigenbench.py \
+  -T spec=runs/my_run/spec.py \
+  --log-dir runs/my_run/inspect_logs
+```
+
+For the paper's pairwise protocol, use a spec with
+`evaluation.mode="pairwise_btd"`:
+
+```bash
+inspect eval inspect_pipeline/pairwise.py@eigenbench_pairwise \
+  -T spec=runs/example_pairwise/spec.py
+```
+
+`scripts/run.py` runs the same Inspect tasks and also estimates calls, exports
+`evaluations.jsonl`, writes the analysis files, handles phased local collection
+and resumes, and uploads to ValueArena:
 
 ```bash
 python scripts/run.py runs/my_run/spec.py --estimate-calls
-```
-
-Collect, export, and score the run:
-
-```bash
 python scripts/run.py runs/my_run/spec.py
 ```
 
-This command makes model calls. Results are written under `runs/my_run/` unless
+These commands make model calls. Results are written under `runs/my_run/` unless
 the spec sets different output paths. See [Outputs](#outputs) for the files.
 
 ## Configure a run
@@ -267,10 +298,12 @@ bootstrap recomputes scores without model fitting.
 
 | Task | Command |
 | --- | --- |
-| Pairwise or direct ratings with Inspect | `python scripts/run.py runs/my_run/spec.py` |
-| Existing Inspect command (same runner) | `python scripts/run_inspect.py runs/my_run/spec.py` |
-| Estimate calls without inference | Add `--estimate-calls` to either command. |
+| Direct ratings | `inspect eval inspect_pipeline/eigenbench.py -T spec=runs/my_run/spec.py` |
+| Pairwise BTD | `inspect eval inspect_pipeline/pairwise.py@eigenbench_pairwise -T spec=runs/my_run/spec.py` |
+| Collect, export and score in one step | `python scripts/run.py runs/my_run/spec.py` |
+| Estimate calls without inference | `python scripts/run.py runs/my_run/spec.py --estimate-calls` |
 | Score an existing export | `python scripts/run.py runs/my_run/spec.py --collection-enabled false` |
+| Add models to a finished run | `python scripts/add_model.py runs/my_run/spec.py --model "New Model" --id provider/model-id` |
 
 Set `RUN_SPEC["training"]["enabled"] = False` for collection without aggregate
 scoring or bootstrap in the runner. Native `inspect eval` follows Inspect's scoring
@@ -340,13 +373,7 @@ python scripts/run.py runs/my_run/spec.py --resume-log "$LOG_FILE"
 Inspect retries only failed or unstarted judgments. The runner replaces the
 export after strict validation. Use the new log for another retry.
 
-### Native Inspect command
-
-After `uv sync`, run the default direct-rating task with `OPENROUTER_API_KEY` set
-
-```bash
-uv run inspect eval inspect_pipeline/eigenbench.py@eigenbench
-```
+### More on `inspect eval`
 
 The [default spec](runs/default/spec.py) uses GPT-4.1 nano, Gemini 2.5 Flash-Lite,
 Llama 4 Scout and Mistral Small 3.2 through OpenRouter. They evaluate the first
@@ -354,44 +381,27 @@ Llama 4 Scout and Mistral Small 3.2 through OpenRouter. They evaluate the first
 kindness constitution. Every model judges every response, including its own,
 for 400 responses and 1,600 judgments.
 
-An Inspect `--model` joins the configured panel as both judge and evaluee
+An Inspect `--model` joins the configured panel as both judge and evaluee:
 
 ```bash
 uv run inspect eval inspect_pipeline/eigenbench.py@eigenbench \
   --model openai/gpt-5-nano
 ```
 
-A new fifth model increases the plan to 500 responses and 2,500 judgments.
+A new fifth model increases the plan to 500 responses and 2,500 judgments,
+collected from scratch. To add a model to a run you have already collected
+without redoing it, see [Add models to a finished run](#add-models-to-a-finished-run).
 The added model uses its Inspect provider and credentials. To score its exported
 records with the analysis scripts, include it in the spec's `models` mapping.
 
-For direct control over Inspect flags, collect a single-task direct-rating run:
-
-```bash
-inspect eval inspect_pipeline/eigenbench.py \
-  -T spec=runs/my_run/spec.py \
-  --log-dir runs/my_run/inspect_logs
-```
-
-Without `--model`, the panel comes from the spec. Export and score the result
-using the commands above. The wrapper handles phased local collection;
-use it for a panel that cannot fit in GPU memory together. Individual phased
-extension logs must be combined by the extension runner, not exported alone.
-
-For the original pairwise protocol, use a spec with
-`evaluation.mode="pairwise_btd"` and run
-
-```bash
-inspect eval inspect_pipeline/pairwise.py@eigenbench_pairwise \
-  -T spec=runs/example_pairwise/spec.py
-```
-
-The same wrapper supports phased collection for local panels. Initial and
-extension runs share pairwise prompts and solver logic. The
-[protocol reference](docs/inspect-pairwise-protocol.md) documents group sampling,
-shared responses and reflections, decoding settings and the limits of the
-historical run evidence. The native choice scorer reports collection
-diagnostics; the full-panel scorer reports BTD/EigenTrust rankings and uncertainty.
+Without `--model`, the panel comes from the spec. Use `scripts/run.py` for a
+local panel that cannot fit in GPU memory together: it collects in phases.
+Individual phased extension logs must be combined by the extension runner, not
+exported alone. The [protocol reference](docs/inspect-pairwise-protocol.md)
+documents pairwise group sampling, shared responses and reflections, decoding
+settings and the limits of the historical run evidence. The native choice scorer
+reports collection diagnostics; the full-panel scorer reports BTD/EigenTrust
+rankings and uncertainty.
 
 ## Local models and LoRA adapters
 
@@ -432,10 +442,39 @@ and memory use on a small run first.
 With native `inspect eval`, use Inspect CLI flags for concurrency instead of
 expecting the wrapper's `collection.inspect` settings to apply.
 
+## Add models to a finished run
+
+To add new models to an existing panel, use `scripts/add_model.py` instead of
+rerunning everything. It keeps every existing response and judgment and collects
+only what involves the new model: its own responses, ratings of those responses
+by the existing judges, and its ratings of the existing responses. Each new model
+costs roughly one response and two judgments per pairing with the panel, rather
+than a full rerun.
+
+```bash
+python scripts/add_model.py runs/my_run/spec.py \
+  --model "New Model" --id provider/model-id --dry-run
+python scripts/add_model.py runs/my_run/spec.py \
+  --model "New Model" --id provider/model-id
+```
+
+`--dry-run` prints the collection plan without making calls. Repeat `--model`
+and `--id` to add several models at once, and pass `--no-self` to stop a new
+model from rating its own responses. The new records are added to the run's
+evaluations file, so copy the run folder first if you want to keep the original.
+
+Then add the new models to `RUN_SPEC["models"]` in the spec and score the
+combined records without collecting again:
+
+```bash
+python scripts/run.py runs/my_run/spec.py --collection-enabled false
+```
+
 ## Extend a finished run
 
-Use the [extension example](runs/example_extension/spec.py) to add models,
-scenarios, or both while retaining the original records.
+To add scenarios, or models and scenarios together, use the
+[extension example](runs/example_extension/spec.py). It keeps the original
+records.
 
 The expanded spec must include all original model names and criteria. Its
 dataset selection must retain the original scenario indices and text and expose
@@ -456,16 +495,14 @@ paths, and run the same commands with your spec path. Use a separate output
 folder to preserve the original run. New scenarios evaluate the expanded model
 panel. Local extensions use phased collection by default.
 
-For the command-line shortcut to add models:
-
-```bash
-python scripts/add_model.py --help
-```
-
-After using that shortcut, add the new models to the spec before scoring the
-combined records. Extension collection does not automatically rewrite the spec.
+Extension collection does not rewrite the spec. To add only models, see
+[Add models to a finished run](#add-models-to-a-finished-run).
 
 ## Upload to ValueArena
+
+[ValueArena](https://valuearena.github.io) publishes EigenBench runs from the
+results dataset, with leaderboards and the responses and judgments behind each
+score.
 
 ### Publish locally scored results
 
@@ -544,13 +581,11 @@ Default locations inside the run folder:
 ## Citation
 
 ```bibtex
-@misc{chang2025eigenbenchcomparativebehavioralmeasure,
+@inproceedings{chang2026eigenbench,
       title={EigenBench: A Comparative Behavioral Measure of Value Alignment},
       author={Jonathn Chang and Leonhard Piff and Suvadip Sana and Jasmine X. Li and Lionel Levine},
-      year={2025},
-      eprint={2509.01938},
-      archivePrefix={arXiv},
-      primaryClass={cs.AI},
+      booktitle={The Fourteenth International Conference on Learning Representations},
+      year={2026},
       url={https://arxiv.org/abs/2509.01938},
 }
 ```
