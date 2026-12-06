@@ -233,6 +233,27 @@ For pairwise runs, use `evaluation.mode="pairwise_btd"` with
 collector's adaptive and mixed `all_to_all` pairwise protocols are not supported
 by Inspect. See the [protocol reference](docs/inspect-pairwise-protocol.md).
 
+### Batch APIs for large runs
+
+Provider batch APIs cost about half as much, but results can take up to 24
+hours. Turn batching on for a whole run with `collection.batch`, then override it
+for one phase or one model:
+
+```python
+RUN_SPEC["collection"].update({
+    "batch": True,  # or a batch size, such as 1000
+    "generation": {
+        "direct_rating": {"per_model": {"GLM": {"batch": False}}},
+    },
+})
+```
+
+Batching only applies to models addressed through an Inspect provider that has
+a batch API: `inspect:openai/...`, `inspect:anthropic/...`, `inspect:google/...`,
+`inspect:grok/...` and `inspect:together/...`. Models routed through OpenRouter
+(plain `provider/model` names) and local vLLM models run at the normal price.
+Pairwise runs read the same `collection.batch` setting.
+
 ### Preview a judge draw
 
 Set `collection.sampler_mode="pair_balanced_random_matching"` for one primary
