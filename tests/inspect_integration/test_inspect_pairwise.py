@@ -421,7 +421,12 @@ def test_groups_share_internally_and_draw_independently_across_groups(tmp_path, 
     monkeypatch.setenv("INSPECT_CACHE_DIR", str(tmp_path / "cache"))
     spec = _write_spec(tmp_path, inspect={"cache": True, "display": "none"})
     calls = []
-    log = _run(eigenbench_pairwise(spec, models=_panel(calls, numbered=True)), tmp_path / "logs")
+    # The rerun below reuses these models. Their scripted outputs are a Python
+    # function, which Inspect 0.3.288+ cannot fingerprint, so it scopes their cache
+    # to the model instance. Real models pass JSON arguments and share the cache
+    # across runs (see test_model_routing).
+    models = _panel(calls, numbered=True)
+    log = _run(eigenbench_pairwise(spec, models=models), tmp_path / "logs")
     records = records_from_pairwise_log(log, CRITERIA)
     groups = _plan_for(spec)
 
@@ -446,10 +451,9 @@ def test_groups_share_internally_and_draw_independently_across_groups(tmp_path, 
             assert len(texts) == 2, "independent groups must not share a fresh response"
 
     # A rerun of the same plan is served from the cache: no calls, same records.
-    rerun_calls = []
-    rerun = _run(eigenbench_pairwise(spec, models=_panel(rerun_calls, numbered=True)),
-                 tmp_path / "logs2")
-    assert rerun_calls == []
+    calls.clear()
+    rerun = _run(eigenbench_pairwise(spec, models=models), tmp_path / "logs2")
+    assert calls == []
     assert records_from_pairwise_log(rerun, CRITERIA) == records
 
 

@@ -97,3 +97,21 @@ def test_confirmed_full_model_and_declared_kind(monkeypatch, mapping):
     assert mapping.to_inspect_model("hf_local:org/full-model").name == "vllm/org/full-model"
     declared = {"provider": "hf_local", "repo_id": "org/adapter", "kind": "base"}
     assert mapping.to_inspect_model(declared).name == "vllm/org/adapter"
+
+
+def test_real_model_args_keep_the_generation_cache_across_runs(monkeypatch):
+    """Resume relies on cached generations surviving a new process.
+
+    From 0.3.288 Inspect keys its cache on the model's constructor arguments and
+    limits arguments it cannot serialise to one model instance. EigenBench's own
+    model references must stay serialisable, or every resume would regenerate.
+    """
+    from inspect_ai.model import _cache
+    from inspect_pipeline.models import to_inspect_model, vllm_server_args
+
+    if not hasattr(_cache, "cache_model_args_key"):
+        pytest.skip("this Inspect version does not key the cache on model arguments")
+    monkeypatch.delenv("EIGENBENCH_VLLM_SERVER_ARGS", raising=False)
+    for ref in ("openai/gpt-6.2-sol", "inspect:anthropic/claude-opus-5.5"):
+        assert _cache.cache_model_args_key(to_inspect_model(ref).model_args) is not None
+    assert _cache.cache_model_args_key({**vllm_server_args(), "revision": "abc123"}) is not None
