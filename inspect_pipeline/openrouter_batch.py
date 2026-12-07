@@ -14,8 +14,11 @@ See https://openrouter.ai/docs/batch-quickstart.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+from weakref import WeakValueDictionary
 
+from inspect_ai._util.background import background_task_group
 from inspect_ai.model import GenerateConfig
 from inspect_ai.model._generate_config import normalized_batch_config
 from inspect_ai.model._providers.openrouter import OpenRouterAPI
@@ -24,8 +27,8 @@ from inspect_ai.model._providers.util.batch import (
     BatchCheckResult,
     Batcher,
     BatchRequest,
-    pop_batch_headers,
 )
+from inspect_ai.model._providers.util.hooks import HttpxHooks
 from inspect_ai.model._retry import batch_admin_retry_config
 from openai import AsyncOpenAI
 from openai._types import NotGiven
@@ -41,7 +44,15 @@ SERVICE_TIERS = {None, "auto", "default", "flex", "scale", "priority", "fast"}
 SDK_OPTIONS = {"extra_headers", "extra_query", "extra_body", "timeout", "stream", "stream_options"}
 
 
-BATCHERS: dict[tuple[str, str, str], "OpenRouterBatcher"] = {}
+# Entries disappear when no request or worker holds the batcher anymore.
+BATCHERS: WeakValueDictionary[tuple, "OpenRouterBatcher"] = WeakValueDictionary()
+
+
+def batch_headers(request: dict[str, Any]) -> dict[str, str]:
+    return {
+        k.lower(): v for k, v in (request.get("extra_headers") or {}).items()
+        if k.lower() not in PER_SAMPLE_HEADERS | {HttpxHooks.REQUEST_ID_HEADER}
+    }
 
 
 class OpenRouterBatchError(RuntimeError):
@@ -81,9 +92,24 @@ class OpenRouterBatcher(Batcher[ChatCompletion, str]):
         super().__init__(batch_config, retry_config, max_batch_request_count=10_000, max_batch_size_mb=100)
         self._client = client
         self._model = model
+        self._registry_key: tuple | None = None
+
+    async def _batch_worker(self) -> None:
+        try:
+            await super()._batch_worker()
+        finally:
+            if self._registry_key is not None and BATCHERS.get(self._registry_key) is self:
+                BATCHERS.pop(self._registry_key, None)
 
     async def _create_batch(self, batch: list[BatchRequest[ChatCompletion]]) -> str:
-        headers = pop_batch_headers(batch)
+        # Older supported Inspect versions do not group requests by headers.
+        headers = batch_headers(batch[0].request)
+        for item in batch:
+            if batch_headers(item.request) != headers:
+                raise ValueError("Requests in one batch must have the same headers")
+            for key, value in (item.request.get("extra_headers") or {}).items():
+                if key.lower() == HttpxHooks.REQUEST_ID_HEADER:
+                    item.custom_id = value
         # Field order matters: OpenRouter streams the body and needs `requests` last.
         payload = {
             "endpoint": "/v1/chat/completions",
@@ -108,10 +134,6 @@ class OpenRouterBatcher(Batcher[ChatCompletion, str]):
     async def _handle_batch_result(
         self, batch: Batch[ChatCompletion], completion_info: str
     ) -> dict[str, ChatCompletion | Exception]:
-        if completion_info != "completed":
-            error = OpenRouterBatchError(f"OpenRouter batch {batch.id} ended as {completion_info}")
-            return {custom_id: error for custom_id in batch.requests}
-
         results: dict[str, ChatCompletion | Exception] = {}
         cursor = None
         while True:
@@ -131,7 +153,9 @@ class OpenRouterBatcher(Batcher[ChatCompletion, str]):
             if not page.get("has_more") or not cursor:
                 break
         for custom_id in batch.requests.keys() - results.keys():
-            results[custom_id] = OpenRouterBatchError(f"{custom_id}: missing from the batch results")
+            results[custom_id] = OpenRouterBatchError(
+                f"{custom_id}: missing from the batch results (batch {batch.id} ended as {completion_info})"
+            )
         return results
 
 
@@ -145,9 +169,12 @@ def install() -> None:
     async def generate_completion(self, request: dict[str, Any], config: GenerateConfig) -> ChatCompletion:
         if not normalized_batch_config(config.batch):
             return await send(self, request, config)
-        # One batcher per model and endpoint: a run makes many model instances,
-        # and requests only share a batch when they share a batcher.
-        key = (str(self.client.base_url), self.service_model_name(), repr(normalized_batch_config(config.batch)))
+        request = batch_body_request(request)
+        # Scope to the client and evaluation: credentials and worker lifetimes
+        # cannot be shared across clients or separate evaluations.
+        key = (asyncio.get_running_loop(), background_task_group(), self.client,
+               self.service_model_name(), repr(normalized_batch_config(config.batch)),
+               tuple(sorted(batch_headers(request).items())))
         batcher = BATCHERS.get(key)
         if batcher is None:
             batcher = OpenRouterBatcher(
@@ -161,8 +188,9 @@ def install() -> None:
                     qualified_model_name=getattr(self, "qualified_model_name", None),
                 ),
             )
+            batcher._registry_key = key
             BATCHERS[key] = batcher
-        return await batcher.generate_for_request(batch_body_request(request))
+        return await batcher.generate_for_request(request)
 
     OpenRouterAPI._generate_completion = generate_completion
     OpenRouterAPI._eigenbench_batch = True
