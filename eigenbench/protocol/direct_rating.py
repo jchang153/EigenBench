@@ -196,7 +196,18 @@ def resolve_direct_generation_settings(
                 f"invalid generation {path}.temperature: expected a finite non-negative number, "
                 f"got {raw_temperature!r}"
             ) from None
-        return {"max_tokens": tokens, "temperature": temperature}
+        checked_values = {"max_tokens": tokens, "temperature": temperature}
+
+        # Provider batch APIs: true, false or a positive batch size. Absent leaves batching off.
+        raw_batch = values.get("batch")
+        if raw_batch is not None:
+            if not isinstance(raw_batch, bool) and (not isinstance(raw_batch, int) or raw_batch <= 0):
+                raise ValueError(
+                    f"invalid generation {path}.batch: expected true, false or a positive integer, "
+                    f"got {raw_batch!r}"
+                )
+            checked_values["batch"] = raw_batch
+        return checked_values
 
     path = f"collection.{generation_key}"
     configured = mapping(collection_cfg.get(generation_key), path)
@@ -208,7 +219,9 @@ def resolve_direct_generation_settings(
     for phase, phase_defaults in defaults.items():
         phase_path = f"{path}.{phase}"
         phase_config = mapping(configured.get(phase), phase_path)
-        values = checked({**phase_defaults, **phase_config}, phase_path)
+        # collection.batch is the default for every phase; a phase or per_model entry overrides it.
+        run_batch = {"batch": collection_cfg["batch"]} if collection_cfg.get("batch") is not None else {}
+        values = checked({**phase_defaults, **run_batch, **phase_config}, phase_path)
         overrides_path = f"{phase_path}.per_model"
         overrides = mapping(phase_config.get("per_model"), overrides_path)
         values["per_model"] = {}

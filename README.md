@@ -233,6 +233,34 @@ For pairwise runs, use `evaluation.mode="pairwise_btd"` with
 collector's adaptive and mixed `all_to_all` pairwise protocols are not supported
 by Inspect. See the [protocol reference](docs/inspect-pairwise-protocol.md).
 
+### Batch APIs for large runs
+
+Provider batch APIs cost about half as much, but results can take up to 24
+hours. Turn batching on for a whole run with `collection.batch`, then override it
+for one phase or one model:
+
+```python
+RUN_SPEC["collection"].update({
+    "batch": True,  # or a batch size, such as 1000
+    "generation": {
+        "direct_rating": {"per_model": {"GLM": {"batch": False}}},
+    },
+})
+```
+
+OpenRouter models (plain `provider/model` names) go through
+[OpenRouter's Batch API](https://openrouter.ai/docs/batch-quickstart). Only models
+with a batch variant are accepted; check the
+[batch models list](https://openrouter.ai/models?variant=batch) and set
+`batch: False` for any model without one. Models addressed with
+`inspect:openai/...`, `inspect:anthropic/...`, `inspect:google/...`,
+`inspect:grok/...` or `inspect:together/...` use that provider's own batch API.
+Local vLLM models are never batched. Pairwise runs read the same
+`collection.batch` setting.
+
+Each phase waits for its batch, so a direct-rating run waits for three batches in
+turn: answers, reflections, then ratings.
+
 ### Preview a judge draw
 
 Set `collection.sampler_mode="pair_balanced_random_matching"` for one primary

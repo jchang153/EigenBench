@@ -110,3 +110,28 @@ def test_generation_budgets_reach_provider_in_both_collection_modes(run_dir, pha
     from inspect_pipeline.collection.direct_rating import collect_direct_ratings_inspect
     records = collect_direct_ratings_inspect(str(path))
     assert len(records) == SCENARIO_COUNT * len(NICKS)
+
+
+def test_batch_setting_reaches_generate_config():
+    from eigenbench.protocol.direct_rating import resolve_direct_generation_settings
+    from eigenbench.protocol.pairwise_plan import resolve_pairwise_generation_settings
+    from inspect_pipeline.generation import phase_config
+
+    off = resolve_direct_generation_settings({})
+    assert "batch" not in off["reflection"]
+    assert phase_config(off["reflection"], "api").batch is None
+
+    settings = resolve_direct_generation_settings({
+        "batch": True,
+        "generation": {"direct_rating": {"batch": 500, "per_model": {"local": {"batch": False}}}},
+    })
+    assert phase_config(settings["response"], "api").batch is True
+    assert phase_config(settings["direct_rating"], "api").batch == 500
+    assert phase_config(settings["direct_rating"], "local").batch is False
+
+    pairwise = resolve_pairwise_generation_settings({"batch": True})
+    assert all(phase_config(cfg, "api").batch is True for cfg in pairwise.values())
+
+    for bad in (0, -3, "yes", 1.5):
+        with pytest.raises(ValueError, match="batch"):
+            resolve_direct_generation_settings({"batch": bad})

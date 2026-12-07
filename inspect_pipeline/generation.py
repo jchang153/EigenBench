@@ -7,6 +7,11 @@ from typing import Awaitable, Callable, Sequence
 
 from inspect_ai.model import CachePolicy, GenerateConfig, Model, ModelOutput
 
+from inspect_pipeline import openrouter_batch
+
+# OpenRouter models honour GenerateConfig.batch through OpenRouter's Batch API.
+openrouter_batch.install()
+
 STORE_RESPONSE = "eigenbench:response"
 
 _RETRYABLE_STOP_REASONS = {"max_tokens", "model_length", "content_filter"}
@@ -138,7 +143,11 @@ def phase_config(phase_cfg: dict, model: str | None = None) -> GenerateConfig:
     override = (phase_cfg.get("per_model") or {}).get(model or "")
     if override:
         cfg.update(override)
+    batch = cfg.get("batch")
     return GenerateConfig(
         max_tokens=int(cfg["max_tokens"]),
         temperature=float(cfg["temperature"]),
+        # Inspect sends these calls through the provider's batch API where it has one.
+        # None leaves batching off.
+        **({"batch": batch} if batch is not None else {}),
     )
