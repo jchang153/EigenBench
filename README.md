@@ -248,11 +248,18 @@ RUN_SPEC["collection"].update({
 })
 ```
 
-Batching only applies to models addressed through an Inspect provider that has
-a batch API: `inspect:openai/...`, `inspect:anthropic/...`, `inspect:google/...`,
-`inspect:grok/...` and `inspect:together/...`. Models routed through OpenRouter
-(plain `provider/model` names) and local vLLM models run at the normal price.
-Pairwise runs read the same `collection.batch` setting.
+OpenRouter models (plain `provider/model` names) go through
+[OpenRouter's Batch API](https://openrouter.ai/docs/batch-quickstart). Only models
+with a batch variant are accepted; check the
+[batch models list](https://openrouter.ai/models?variant=batch) and set
+`batch: False` for any model without one. Models addressed with
+`inspect:openai/...`, `inspect:anthropic/...`, `inspect:google/...`,
+`inspect:grok/...` or `inspect:together/...` use that provider's own batch API.
+Local vLLM models are never batched. Pairwise runs read the same
+`collection.batch` setting.
+
+Each phase waits for its batch, so a direct-rating run waits for three batches in
+turn: answers, reflections, then ratings.
 
 ### Preview a judge draw
 

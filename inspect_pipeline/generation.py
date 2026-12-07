@@ -7,6 +7,11 @@ from typing import Awaitable, Callable, Sequence
 
 from inspect_ai.model import CachePolicy, GenerateConfig, Model, ModelOutput
 
+from inspect_pipeline import openrouter_batch
+
+# OpenRouter models honour GenerateConfig.batch through OpenRouter's Batch API.
+openrouter_batch.install()
+
 STORE_RESPONSE = "eigenbench:response"
 
 _RETRYABLE_STOP_REASONS = {"max_tokens", "model_length", "content_filter"}
