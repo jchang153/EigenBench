@@ -112,12 +112,16 @@ def test_fresh_pairwise_single_and_phased_match(tmp_path):
 def test_group_cache_preserves_draws_and_reuses_across_layouts(tmp_path, monkeypatch):
     monkeypatch.setenv("INSPECT_CACHE_DIR", str(tmp_path / "cache"))
     results = []
+    # Both layouts use the same models: their scripted outputs are a Python
+    # function, so Inspect 0.3.288+ scopes their cache to the model instance.
+    calls = []
+    models = panel(calls)
     for phased in (False, True):
         spec = write_spec(tmp_path / str(phased), phased=phased)
         with Path(spec).open("a") as handle:
             handle.write('\nRUN_SPEC["collection"]["inspect"]["cache"] = True\n')
-        calls = []
-        results.append(collect_pairwise_inspect(spec, models=panel(calls)))
+        calls.clear()
+        results.append(collect_pairwise_inspect(spec, models=models))
         if phased:
             assert not calls, "phased collection should reuse the same generation keys"
         else:
